@@ -50,10 +50,12 @@ function renderResources(resources) {
     const heading = document.createElement("div");
     heading.className = "resource-heading";
     const name = document.createElement("a");
+    name.className = "resource-name";
     name.href = resource.url;
     name.textContent = resource.name;
     const state = document.createElement("span");
     state.className = "resource-state";
+    state.dataset.state = resource.state ?? "PENDING";
     state.textContent = resource.state?.replaceAll("_", " ") ?? "Awaiting first check";
     heading.append(name, state);
 

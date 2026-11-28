@@ -4,15 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Administration | EduPulse</title>
-  <link rel="stylesheet" href="/dashboard/styles.css">
+  <link rel="stylesheet" href="/dashboard/styles.css?v=ui-polish">
   <script src="/dashboard/api.js" defer></script>
   <script src="/dashboard/admin.js?v=app-metrics" defer></script>
 </head>
 <body>
   <header>
     <div class="shell">
-      <strong>EduPulse</strong>
-      <nav aria-label="Main navigation"><a href="/dashboard/">Dashboard</a></nav>
+      <a class="brand" href="/dashboard/">EduPulse</a>
+      <nav class="nav" aria-label="Main navigation">
+        <a class="nav-link" href="/dashboard/">Dashboard</a>
+        <a class="nav-link" href="/dashboard/admin/" aria-current="page">Administration</a>
+      </nav>
     </div>
   </header>
   <main class="shell">
