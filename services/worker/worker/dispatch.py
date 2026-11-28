@@ -65,6 +65,7 @@ WHERE id = $1 AND lease_token = $2
 MARK_FAILED_SQL = """
 UPDATE notification_outbox
 SET status = CASE WHEN $3 OR attempts >= $4 THEN 'failed' ELSE 'pending' END,
+    failed_at = CASE WHEN $3 OR attempts >= $4 THEN now() END,
     next_attempt_at = now() + make_interval(secs => $5), last_error = $6,
     lease_owner = NULL, lease_until = NULL, lease_token = NULL
 WHERE id = $1 AND lease_token = $2

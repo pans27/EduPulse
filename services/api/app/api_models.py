@@ -118,5 +118,5 @@ class Metrics(BaseModel):
     # Email queue: alerts not yet accepted by the mail Function. Lag is the age of the oldest one.
     emails_pending: int
     email_queue_lag_seconds: float
-    # Alerts the dispatcher gave up on (permanent error or retries exhausted), created in the last day.
+    # Alerts the dispatcher gave up on (permanent error or retries exhausted) in the last day.
     emails_failed: int

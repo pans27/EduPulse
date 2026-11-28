@@ -18,7 +18,7 @@ from .resource_credentials import accepts_token
 
 # Throughput and failure rate cover the checks recorded in this many seconds.
 METRICS_WINDOW_SECONDS = 300
-# Failed alert emails are counted over this many seconds; the dispatcher gives up well within it.
+# Alert emails the dispatcher gave up on in this many seconds (by failed_at, not when queued).
 FAILED_EMAIL_WINDOW_SECONDS = 86_400
 
 # Failed outcomes are the ones that move a resource towards an alert (worker/classify.py); "slow"
@@ -46,7 +46,7 @@ SELECT
     (SELECT count(*) FROM pending) AS emails_pending,
     COALESCE((SELECT extract(epoch FROM now() - min(created_at)) FROM pending), 0)::float AS email_queue_lag_seconds,
     (SELECT count(*) FROM notification_outbox
-     WHERE status = 'failed' AND created_at > now() - make_interval(secs => :failed_window)) AS emails_failed
+     WHERE status = 'failed' AND failed_at > now() - make_interval(secs => :failed_window)) AS emails_failed
 """)
 
 

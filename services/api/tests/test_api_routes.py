@@ -300,6 +300,8 @@ class DatabaseRoutesTests(TestCase):
         self.assertIn("outcome IN ('error', 'not_found', 'auth')", str(statement))
         # Alerts the dispatcher gave up on leave the pending queue, so they are counted on their own.
         self.assertIn("status = 'failed'", str(statement))
+        # Counted by when they failed, not when they were queued (a dispatcher outage separates the two).
+        self.assertIn("failed_at > now()", str(statement))
 
     def test_rare_failures_are_not_rounded_away(self):
         self.account.return_value = Principal(user_id=uuid4(), courses={}, is_admin=True)
