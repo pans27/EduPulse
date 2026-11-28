@@ -18,12 +18,12 @@ async def wait_for_course_update(
 ) -> None:
     # Wait for a committed update to this course or for a full resync signal.
     while True:
-        resource_id = await notification_queue.get()
+        payload = await notification_queue.get()
         notification_queue.task_done()
-        if resource_id is None:
+        if payload is None or payload == f"course:{course_id}":
             return
         try:
-            resource_uuid = UUID(resource_id)
+            resource_uuid = UUID(payload)
         except ValueError:
             continue
         if await registry.course_for_resource(resource_uuid) == course_id:
@@ -34,7 +34,7 @@ async def wait_for_course_update(
 async def course_updates(websocket: WebSocket, course_id: str) -> None:
     # Send the current course snapshot and push updates while the client is connected.
     try:
-        await require_access(websocket, course_id)
+        account = await require_access(websocket, course_id)
     except HTTPException:
         await websocket.close(code=1008)
         return
@@ -59,7 +59,7 @@ async def course_updates(websocket: WebSocket, course_id: str) -> None:
             snapshot = await registry.get_snapshot(course_id)
             await websocket.accept()
             accepted = True
-            await websocket.send_json(snapshot.model_dump(mode="json"))
+            await websocket.send_json(snapshot.model_dump(mode="json") | {"course_role": account.courses[course_id]})
             receive_task = asyncio.create_task(websocket.receive())
             refresh_task = asyncio.create_task(wait_for_update())
             socket_tasks = {receive_task, refresh_task}
@@ -73,9 +73,9 @@ async def course_updates(websocket: WebSocket, course_id: str) -> None:
                     socket_tasks.add(receive_task)
                 if refresh_task in completed_tasks:
                     refresh_task.result()
-                    await require_access(websocket, course_id)
+                    account = await require_access(websocket, course_id)
                     snapshot = await registry.get_snapshot(course_id)
-                    await websocket.send_json(snapshot.model_dump(mode="json"))
+                    await websocket.send_json(snapshot.model_dump(mode="json") | {"course_role": account.courses[course_id]})
                     socket_tasks.remove(refresh_task)
                     refresh_task = asyncio.create_task(wait_for_update())
                     socket_tasks.add(refresh_task)
