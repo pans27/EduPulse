@@ -111,10 +111,12 @@ class Metrics(BaseModel):
     # Throughput and health over the last `window_seconds`.
     window_seconds: int
     checks_per_minute: float
-    failure_rate: float | None  # share of checks that failed (error, not_found, auth); None if no checks
+    failure_rate: float | None  # unrounded share of checks that failed (error, not_found, auth); None if no checks
     # Check queue: resources that are due but no worker holds. Lag is how overdue the oldest one is.
     checks_due: int
     check_queue_lag_seconds: float
     # Email queue: alerts not yet accepted by the mail Function. Lag is the age of the oldest one.
     emails_pending: int
     email_queue_lag_seconds: float
+    # Alerts the dispatcher gave up on (permanent error or retries exhausted), created in the last day.
+    emails_failed: int

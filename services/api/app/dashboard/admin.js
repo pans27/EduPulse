@@ -172,6 +172,13 @@ function duration(seconds) {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
+// The API sends the unrounded rate, so a rare failure still shows (and still turns the tile red).
+function percent(rate) {
+  if (rate === null) return "–";
+  if (rate > 0 && rate < 0.001) return "<0.1%";
+  return `${(rate * 100).toFixed(1)}%`;
+}
+
 function plural(count, noun) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
@@ -191,16 +198,18 @@ async function loadMetrics() {
     const m = await api("/api/metrics");
     const minutes = m.window_seconds / 60;
     showStat("stat-checks", m.checks_per_minute.toFixed(1), `last ${minutes} min`, false);
-    showStat("stat-failures",
-      m.failure_rate === null ? "–" : `${(m.failure_rate * 100).toFixed(1)}%`,
+    showStat("stat-failures", percent(m.failure_rate),
       m.failure_rate === null ? `no checks in the last ${minutes} min` : "error, not found or auth",
       m.failure_rate > 0);
     showStat("stat-check-queue", duration(m.check_queue_lag_seconds),
       m.checks_due ? `${m.checks_due} due, not yet claimed` : "nothing waiting",
       m.check_queue_lag_seconds > LAG_WARNING_SECONDS);
-    showStat("stat-email-queue", duration(m.email_queue_lag_seconds),
-      m.emails_pending ? `${m.emails_pending} waiting to send` : "nothing waiting",
-      m.email_queue_lag_seconds > LAG_WARNING_SECONDS);
+    const emailDetail = [
+      m.emails_pending ? `${m.emails_pending} waiting to send` : "",
+      m.emails_failed ? `${m.emails_failed} failed in the last 24 h` : "",
+    ].filter(Boolean).join(" · ") || "nothing waiting";
+    showStat("stat-email-queue", duration(m.email_queue_lag_seconds), emailDetail,
+      m.email_queue_lag_seconds > LAG_WARNING_SECONDS || m.emails_failed > 0);
     byId("metrics-totals").textContent =
       `Across all courses · ${plural(m.registered_resources, "resource")} · ${plural(m.student_reports, "report")}`;
     updated.textContent = `Updated ${new Date().toLocaleTimeString()}`;

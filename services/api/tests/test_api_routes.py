@@ -273,6 +273,7 @@ class DatabaseRoutesTests(TestCase):
         row = {
             "registered_resources": 3, "student_reports": 1, "recent_checks": 0, "recent_failures": 0,
             "checks_due": 0, "check_queue_lag_seconds": 0.0, "emails_pending": 0, "email_queue_lag_seconds": 0.0,
+            "emails_failed": 0,
         } | values
         self.session.execute.return_value = MagicMock(**{"mappings.return_value.one.return_value": row})
 
@@ -284,19 +285,28 @@ class DatabaseRoutesTests(TestCase):
     def test_metrics_report_throughput_failure_rate_and_queue_lag(self):
         self.account.return_value = Principal(user_id=uuid4(), courses={}, is_admin=True)
         self.metrics_row(recent_checks=150, recent_failures=12, checks_due=4, check_queue_lag_seconds=37.46,
-                         emails_pending=2, email_queue_lag_seconds=8.04)
+                         emails_pending=2, email_queue_lag_seconds=8.04, emails_failed=3)
         response = self.client.get("/api/metrics")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {
             "registered_resources": 3, "student_reports": 1, "window_seconds": 300,
             "checks_per_minute": 30.0, "failure_rate": 0.08,
             "checks_due": 4, "check_queue_lag_seconds": 37.5,
-            "emails_pending": 2, "email_queue_lag_seconds": 8.0,
+            "emails_pending": 2, "email_queue_lag_seconds": 8.0, "emails_failed": 3,
         })
         statement, params = self.session.execute.await_args.args
-        self.assertEqual(params, {"window": 300})
+        self.assertEqual(params, {"window": 300, "failed_window": 86_400})
         # Failures are the outcomes that move a resource towards an alert; "slow" still served the page.
         self.assertIn("outcome IN ('error', 'not_found', 'auth')", str(statement))
+        # Alerts the dispatcher gave up on leave the pending queue, so they are counted on their own.
+        self.assertIn("status = 'failed'", str(statement))
+
+    def test_rare_failures_are_not_rounded_away(self):
+        self.account.return_value = Principal(user_id=uuid4(), courses={}, is_admin=True)
+        self.metrics_row(recent_checks=3000, recent_failures=1)
+        rate = self.client.get("/api/metrics").json()["failure_rate"]
+        self.assertAlmostEqual(rate, 1 / 3000)
+        self.assertGreater(rate, 0)
 
     def test_failure_rate_is_null_without_recent_checks(self):
         self.account.return_value = Principal(user_id=uuid4(), courses={}, is_admin=True)
