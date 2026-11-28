@@ -156,6 +156,7 @@ class CheckResult(Base):
             name="ck_check_results_latency",
         ),
         Index("ix_check_results_resource_time", "resource_id", "checked_at"),
+        Index("ix_check_results_checked_at", "checked_at"),
     )
 
 

@@ -267,3 +267,40 @@ class DatabaseRoutesTests(TestCase):
             {"id": "unassigned", "name": "Unassigned Course"},
         ])
         self.assertEqual(self.client.get("/api/courses").json(), [])
+
+    def metrics_row(self, **values):
+        # What METRICS_SQL returns, with quiet defaults.
+        row = {
+            "registered_resources": 3, "student_reports": 1, "recent_checks": 0, "recent_failures": 0,
+            "checks_due": 0, "check_queue_lag_seconds": 0.0, "emails_pending": 0, "email_queue_lag_seconds": 0.0,
+        } | values
+        self.session.execute.return_value = MagicMock(**{"mappings.return_value.one.return_value": row})
+
+    def test_metrics_require_global_admin(self):
+        self.metrics_row()
+        self.assertEqual(self.client.get("/api/metrics").status_code, 403)
+        self.session.execute.assert_not_called()
+
+    def test_metrics_report_throughput_failure_rate_and_queue_lag(self):
+        self.account.return_value = Principal(user_id=uuid4(), courses={}, is_admin=True)
+        self.metrics_row(recent_checks=150, recent_failures=12, checks_due=4, check_queue_lag_seconds=37.46,
+                         emails_pending=2, email_queue_lag_seconds=8.04)
+        response = self.client.get("/api/metrics")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {
+            "registered_resources": 3, "student_reports": 1, "window_seconds": 300,
+            "checks_per_minute": 30.0, "failure_rate": 0.08,
+            "checks_due": 4, "check_queue_lag_seconds": 37.5,
+            "emails_pending": 2, "email_queue_lag_seconds": 8.0,
+        })
+        statement, params = self.session.execute.await_args.args
+        self.assertEqual(params, {"window": 300})
+        # Failures are the outcomes that move a resource towards an alert; "slow" still served the page.
+        self.assertIn("outcome IN ('error', 'not_found', 'auth')", str(statement))
+
+    def test_failure_rate_is_null_without_recent_checks(self):
+        self.account.return_value = Principal(user_id=uuid4(), courses={}, is_admin=True)
+        self.metrics_row()
+        body = self.client.get("/api/metrics").json()
+        self.assertIsNone(body["failure_rate"])
+        self.assertEqual(body["checks_per_minute"], 0.0)

@@ -5,15 +5,44 @@ from uuid import UUID
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 from pydantic import SecretStr
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .api_models import (
-    Course, CourseSnapshot, EmailPreference, ReportCreate, Resource, ResourceCreate, ResourcePatch, StudentReport,
+    Course, CourseSnapshot, EmailPreference, Metrics, ReportCreate, Resource, ResourceCreate, ResourcePatch,
+    StudentReport,
 )
 from .registry_models import CourseMemberRow, CourseRow, CredentialRow, IncidentRow, ResourceRow, StudentReportRow
 from .resource_credentials import accepts_token
+
+# Throughput and failure rate cover the checks recorded in this many seconds.
+METRICS_WINDOW_SECONDS = 300
+
+# Failed outcomes are the ones that move a resource towards an alert (worker/classify.py); "slow"
+# still served the page, so it counts as a success here. The check queue uses the worker's own
+# claim condition (worker/store.py CLAIM_SQL): due, and no live lease. A lag of a few seconds is
+# the normal gap between a resource falling due and the next claim; a lag that keeps growing means
+# the workers are not keeping up. The email queue lag is the age of the oldest unsent alert.
+METRICS_SQL = text("""
+WITH recent AS (
+    SELECT outcome FROM check_results WHERE checked_at > now() - make_interval(secs => :window)
+), due AS (
+    SELECT next_check_at FROM resources
+    WHERE next_check_at <= now() AND (lease_until IS NULL OR lease_until < now())
+), pending AS (
+    SELECT created_at FROM notification_outbox WHERE status = 'pending'
+)
+SELECT
+    (SELECT count(*) FROM resources) AS registered_resources,
+    (SELECT count(*) FROM student_reports) AS student_reports,
+    (SELECT count(*) FROM recent) AS recent_checks,
+    (SELECT count(*) FROM recent WHERE outcome IN ('error', 'not_found', 'auth')) AS recent_failures,
+    (SELECT count(*) FROM due) AS checks_due,
+    COALESCE((SELECT extract(epoch FROM now() - min(next_check_at)) FROM due), 0)::float AS check_queue_lag_seconds,
+    (SELECT count(*) FROM pending) AS emails_pending,
+    COALESCE((SELECT extract(epoch FROM now() - min(created_at)) FROM pending), 0)::float AS email_queue_lag_seconds
+""")
 
 
 class PostgresRegistry:
@@ -206,16 +235,22 @@ class PostgresRegistry:
             await self.notify_change(session, resource_id)
             return StudentReport.model_validate(report, from_attributes=True)
 
-    async def metrics(self) -> dict[str, int]:
-        # Preserve the dashboard totals using persistent records.
+    async def metrics(self) -> Metrics:
+        # One statement, so every number comes from the same snapshot.
         async with self.sessions() as session:
-            counts = await session.execute(
-                select(
-                    select(func.count()).select_from(ResourceRow).scalar_subquery().label("registered_resources"),
-                    select(func.count()).select_from(StudentReportRow).scalar_subquery().label("student_reports"),
-                )
-            )
-            return dict(counts.mappings().one())
+            row = (await session.execute(METRICS_SQL, {"window": METRICS_WINDOW_SECONDS})).mappings().one()
+        checks = row["recent_checks"]
+        return Metrics(
+            registered_resources=row["registered_resources"],
+            student_reports=row["student_reports"],
+            window_seconds=METRICS_WINDOW_SECONDS,
+            checks_per_minute=round(checks * 60 / METRICS_WINDOW_SECONDS, 1),
+            failure_rate=round(row["recent_failures"] / checks, 3) if checks else None,
+            checks_due=row["checks_due"],
+            check_queue_lag_seconds=round(row["check_queue_lag_seconds"], 1),
+            emails_pending=row["emails_pending"],
+            email_queue_lag_seconds=round(row["email_queue_lag_seconds"], 1),
+        )
 
     async def _flush_resource(self, session: AsyncSession) -> None:
         # Translate the course URL uniqueness constraint to a user-facing conflict.

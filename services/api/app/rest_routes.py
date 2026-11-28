@@ -5,7 +5,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from .api_models import Course, EmailPreference, ReportCreate, Resource, ResourceCreate, ResourcePatch, StudentReport
+from .api_models import (
+    Course, EmailPreference, Metrics, ReportCreate, Resource, ResourceCreate, ResourcePatch, StudentReport,
+)
 from .auth import require_access
 from .postgres_registry import PostgresRegistry
 
@@ -94,8 +96,8 @@ async def report_resource(
 
 
 @router.get("/metrics")
-async def metrics(registry: Registry, request: Request) -> dict[str, int]:
-    # Return the totals for registered resources and student reports.
+async def metrics(registry: Registry, request: Request) -> Metrics:
+    # Return totals, check throughput and failure rate, and the check and email queue lag.
     if not (await require_access(request)).is_admin:
         raise HTTPException(403, "Administrator access required")
     return await registry.metrics()
