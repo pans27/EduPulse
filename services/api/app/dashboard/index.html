@@ -4,12 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>EduPulse Dashboard</title>
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=ui-polish">
   <script src="./api.js" defer></script>
-  <script src="./dashboard.js?v=live-course-role" defer></script>
+  <script src="./dashboard.js?v=ui-polish" defer></script>
 </head>
 <body>
-  <header><div class="shell"><strong>EduPulse</strong><div class="actions"><a href="/dashboard/admin/" id="admin-link" hidden>Administration</a><a href="/docs">API docs</a><button id="sign-out" type="button" hidden>Sign out</button></div></div></header>
+  <header>
+    <div class="shell">
+      <a class="brand" href="/dashboard/">EduPulse</a>
+      <nav class="nav" aria-label="Main navigation">
+        <a class="nav-link" href="/dashboard/" aria-current="page">Dashboard</a>
+        <a class="nav-link" href="/dashboard/admin/" id="admin-link" hidden>Administration</a>
+        <a class="nav-link" href="/docs">API docs</a>
+        <button id="sign-out" class="ghost" type="button" hidden>Sign out</button>
+      </nav>
+    </div>
+  </header>
   <main class="shell">
     <section id="sign-in-panel" class="panel" aria-labelledby="sign-in-title" hidden>
       <h1 id="sign-in-title">Sign in to EduPulse</h1>

@@ -156,6 +156,7 @@ class CheckResult(Base):
             name="ck_check_results_latency",
         ),
         Index("ix_check_results_resource_time", "resource_id", "checked_at"),
+        Index("ix_check_results_checked_at", "checked_at"),
     )
 
 
@@ -308,6 +309,7 @@ class NotificationOutbox(Base):
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     lease_token: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (

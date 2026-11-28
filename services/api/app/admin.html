@@ -4,19 +4,32 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Administration | EduPulse</title>
-  <link rel="stylesheet" href="/dashboard/styles.css">
+  <link rel="stylesheet" href="/dashboard/styles.css?v=ui-polish">
   <script src="/dashboard/api.js" defer></script>
-  <script src="/dashboard/admin.js?v=course-members" defer></script>
+  <script src="/dashboard/admin.js?v=app-metrics-2" defer></script>
 </head>
 <body>
   <header>
     <div class="shell">
-      <strong>EduPulse</strong>
-      <nav aria-label="Main navigation"><a href="/dashboard/">Dashboard</a></nav>
+      <a class="brand" href="/dashboard/">EduPulse</a>
+      <nav class="nav" aria-label="Main navigation">
+        <a class="nav-link" href="/dashboard/">Dashboard</a>
+        <a class="nav-link" href="/dashboard/admin/" aria-current="page">Administration</a>
+      </nav>
     </div>
   </header>
   <main class="shell">
     <h1>Administration</h1>
+    <section class="panel admin-metrics" aria-labelledby="health-title">
+      <div class="section-heading"><h2 id="health-title">System health</h2><span id="metrics-updated" class="muted"></span></div>
+      <dl id="metrics" class="stats">
+        <div class="stat" id="stat-checks"><dt>Checks per minute</dt><dd><strong>–</strong><span></span></dd></div>
+        <div class="stat" id="stat-failures"><dt>Failure rate</dt><dd><strong>–</strong><span></span></dd></div>
+        <div class="stat" id="stat-check-queue"><dt>Check queue lag</dt><dd><strong>–</strong><span></span></dd></div>
+        <div class="stat" id="stat-email-queue"><dt>Email queue lag</dt><dd><strong>–</strong><span></span></dd></div>
+      </dl>
+      <p id="metrics-totals" class="muted"></p>
+    </section>
     <div class="layout">
       <section class="panel" aria-labelledby="assignment-title">
         <h2 id="assignment-title">Assign user to a course</h2>
@@ -62,7 +75,6 @@
       <p id="members-notice" class="feedback" role="status" hidden></p>
       <ul id="course-members" aria-label="Course members"></ul>
     </section>
-    <p id="metrics" class="muted admin-metrics" hidden></p>
   </main>
 </body>
 </html>

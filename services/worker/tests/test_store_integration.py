@@ -157,6 +157,29 @@ class StoreTests(IsolatedAsyncioTestCase):
             "SELECT count(*) FROM incidents WHERE resource_id = $1 AND resolved_at IS NULL", rid)
         self.assertEqual(still_open, 1)
 
+    async def test_failed_at_is_stamped_only_when_the_dispatcher_gives_up(self):
+        # /api/metrics counts failures by failed_at, so it must be set exactly when a row becomes failed.
+        os.environ.setdefault("MAIL_ENDPOINT", "http://mail.invalid/send")  # read at import; never called here
+        from worker.dispatch import MARK_FAILED_SQL
+        rid = await self.add_resource("mail")
+
+        async def mark(attempts, permanent):
+            token = uuid.uuid4()
+            outbox_id = await self.pool.fetchval(
+                "INSERT INTO notification_outbox (resource_id, recipient_email, kind, payload, attempts, lease_token, created_at) "
+                "VALUES ($1, 'staff@test.example.com', 'incident_opened', '{}', $2, $3, now() - interval '3 days') RETURNING id",
+                rid, attempts, token,
+            )
+            status = await self.pool.fetchval(MARK_FAILED_SQL, outbox_id, token, permanent, 8, 10.0, "HTTP 500")
+            failed_recently = await self.pool.fetchval(
+                "SELECT failed_at > now() - interval '1 minute' FROM notification_outbox WHERE id = $1", outbox_id
+            )
+            return status, failed_recently
+
+        self.assertEqual(await mark(1, False), ("pending", None))  # will retry
+        self.assertEqual(await mark(8, False), ("failed", True))  # retries exhausted
+        self.assertEqual(await mark(1, True), ("failed", True))  # permanent error, queued days ago
+
 
 @skipUnless(DATABASE_URL, "set TEST_DATABASE_URL to a disposable PostgreSQL database")
 class GuardTests(IsolatedAsyncioTestCase):
