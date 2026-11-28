@@ -160,16 +160,58 @@ function memberRow(member, path, courseId) {
   }
 }
 
-// Show global totals in Administration.
+// Refresh System health while the page is visible. The red highlight is a display hint only.
+const METRICS_REFRESH_MS = 10_000;
+const LAG_WARNING_SECONDS = 60;
+let metricsLoading = false;
+
+function duration(seconds) {
+  const s = Math.round(seconds);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+function plural(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function showStat(id, value, detail, warn) {
+  const stat = byId(id);
+  stat.querySelector("strong").textContent = value;
+  stat.querySelector("span").textContent = detail;
+  stat.toggleAttribute("data-warn", warn);
+}
+
 async function loadMetrics() {
-  const element = byId("metrics");
+  if (metricsLoading || document.hidden) return;
+  metricsLoading = true;
+  const updated = byId("metrics-updated");
   try {
-    const counts = await api("/api/metrics");
-    element.textContent = `Across all courses · ${counts.registered_resources} resources · ${counts.student_reports} reports`;
-  } catch {
-    element.textContent = "Metrics unavailable.";
+    const m = await api("/api/metrics");
+    const minutes = m.window_seconds / 60;
+    showStat("stat-checks", m.checks_per_minute.toFixed(1), `last ${minutes} min`, false);
+    showStat("stat-failures",
+      m.failure_rate === null ? "–" : `${(m.failure_rate * 100).toFixed(1)}%`,
+      m.failure_rate === null ? `no checks in the last ${minutes} min` : "error, not found or auth",
+      m.failure_rate > 0);
+    showStat("stat-check-queue", duration(m.check_queue_lag_seconds),
+      m.checks_due ? `${m.checks_due} due, not yet claimed` : "nothing waiting",
+      m.check_queue_lag_seconds > LAG_WARNING_SECONDS);
+    showStat("stat-email-queue", duration(m.email_queue_lag_seconds),
+      m.emails_pending ? `${m.emails_pending} waiting to send` : "nothing waiting",
+      m.email_queue_lag_seconds > LAG_WARNING_SECONDS);
+    byId("metrics-totals").textContent =
+      `Across all courses · ${plural(m.registered_resources, "resource")} · ${plural(m.student_reports, "report")}`;
+    updated.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+    updated.removeAttribute("data-error");
+  } catch (error) {
+    // Keep the last numbers on screen; the next tick retries.
+    updated.textContent = `Metrics unavailable (${error.message}); retrying`;
+    updated.setAttribute("data-error", "");
+  } finally {
+    metricsLoading = false;
   }
-  element.hidden = false;
 }
 
 rolePicker.addEventListener("change", updateAssignmentForm);
@@ -179,3 +221,5 @@ assignmentForm.addEventListener("submit", assignRole);
 byId("create-course").addEventListener("submit", createCourse);
 void loadCourses();
 void loadMetrics();
+setInterval(loadMetrics, METRICS_REFRESH_MS);
+document.addEventListener("visibilitychange", () => void loadMetrics());
