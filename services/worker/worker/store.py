@@ -73,10 +73,13 @@ async def claim(pool: asyncpg.Pool, worker_id: str, batch: int, lease_seconds: i
         return [Claim(row["id"], row["url"], row["lease_token"], tokens.get(row["id"])) for row in rows]
 
 
-def _describe(observation: Observation) -> str:
+def _describe(observation: Observation, *, authenticated: bool) -> str:
     if observation.error:
         return observation.error
-    return f"HTTP {observation.status}" + (f" via {observation.final_url}" if observation.final_url != observation.requested_url else "")
+    # Authenticated redirects can contain temporary signed URLs that should stay out of history and email.
+    if not authenticated and observation.final_url != observation.requested_url:
+        return f"HTTP {observation.status} via {observation.final_url}"
+    return f"HTTP {observation.status}"
 
 
 async def record(
@@ -100,7 +103,7 @@ async def record(
             # next_check_at (the row was already due), so honour it here instead of overwriting it
             # with the normal interval.
             next_check_at = min(next_check_at, row["now"])
-        detail = _describe(observation)
+        detail = _describe(observation, authenticated=item.token_ciphertext is not None)
         await conn.execute(
             "INSERT INTO check_results (resource_id, http_status, latency_ms, outcome, error_message) "
             "VALUES ($1, $2, $3, $4, $5)",

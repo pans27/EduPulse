@@ -2,6 +2,7 @@
 import asyncio
 import os
 import time
+from http.cookiejar import DefaultCookiePolicy
 from urllib.parse import urlsplit
 
 import httpx
@@ -13,16 +14,31 @@ TIMEOUT_SECONDS = 10  # per request
 # the result is saved while this worker still owns the resource. The worker passes lease - 10 s.
 DEADLINE_SECONDS = 20
 USER_AGENT = "EduPulse-monitor/1.0 (+course resource availability checks)"
+MAX_REDIRECTS = 5
 
 
-def new_client(*, trust_env: bool = True) -> httpx.AsyncClient:
-    return httpx.AsyncClient(
+class RejectCookies(DefaultCookiePolicy):
+    def set_ok(self, cookie, request) -> bool:
+        # Never share credentials set by a response with another check.
+        return False
+
+
+def new_client(*, authenticated: bool = False) -> httpx.AsyncClient:
+    client = httpx.AsyncClient(
         follow_redirects=True,
-        max_redirects=5,
+        max_redirects=MAX_REDIRECTS,
         timeout=TIMEOUT_SECONDS,
         headers={"User-Agent": USER_AGENT},
-        trust_env=trust_env,
+        trust_env=not authenticated,
     )
+    if authenticated:
+        client.cookies.jar.set_policy(RejectCookies())
+    return client
+
+
+def _origin(url: httpx.URL) -> tuple[str, str, int | None]:
+    # Include the port so redirects to another service never inherit the bearer token.
+    return url.scheme, url.host, url.port
 
 
 async def _request(
@@ -30,13 +46,25 @@ async def _request(
 ) -> tuple[int, str, int]:
     # Stream so a GET on a large file (a dataset) stops after the headers.
     started = time.perf_counter()
-    options = {} if api_token is None else {
-        "headers": {"Authorization": f"Bearer {api_token}"},
-        "follow_redirects": False,
-    }
-    async with client.stream(method, url, **options) as response:
-        latency_ms = round((time.perf_counter() - started) * 1000)
-        return response.status_code, str(response.url), latency_ms
+    if api_token is None:
+        async with client.stream(method, url) as response:
+            return response.status_code, str(response.url), round((time.perf_counter() - started) * 1000)
+
+    target = httpx.URL(url)
+    headers = {"Authorization": f"Bearer {api_token}"}
+    for hop in range(MAX_REDIRECTS + 1):
+        async with client.stream(method, target, headers=headers, follow_redirects=False) as response:
+            redirect = response.next_request
+            if redirect is None:
+                return response.status_code, str(response.url), round((time.perf_counter() - started) * 1000)
+        if hop == MAX_REDIRECTS:
+            raise httpx.TooManyRedirects("Authenticated check exceeded redirect limit")
+        next_url = redirect.url
+        if next_url.userinfo or (next_url.scheme != "https" and _origin(next_url) != _origin(target)):
+            raise httpx.InvalidURL("Unsafe authenticated check redirect")
+        if _origin(next_url) != _origin(target):
+            headers = {}
+        method, target = redirect.method, next_url
 
 
 async def check(
@@ -69,6 +97,6 @@ async def _check(client: httpx.AsyncClient, url: str, api_token: str | None) -> 
         error = "too_many_redirects"
     except httpx.ConnectError:
         error = "connect_error"
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         error = type(exc).__name__
     return Observation(url, error=error)

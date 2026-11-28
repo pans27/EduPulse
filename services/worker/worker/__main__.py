@@ -34,7 +34,7 @@ CHECK_DEADLINE_SECONDS = work_deadline(LEASE_SECONDS, name="WORKER_LEASE_SECONDS
 log = logs.setup("worker", WORKER_ID)
 
 
-async def check_one(pool: asyncpg.Pool, client, item: store.Claim, cipher: Fernet | None = None) -> None:
+async def check_one(pool: asyncpg.Pool, client, authenticated_client, item: store.Claim, cipher: Fernet | None) -> None:
     # Fail the check without sending a request if the encrypted credential is unusable.
     try:
         token = None if item.token_ciphertext is None else decrypt_token(
@@ -46,9 +46,7 @@ async def check_one(pool: asyncpg.Pool, client, item: store.Claim, cipher: Ferne
         if token is None:
             observation = await check(client, item.url, CHECK_DEADLINE_SECONDS)
         else:
-            # Isolate cookies and avoid environment proxies during authenticated checks.
-            async with new_client(trust_env=False) as authenticated_client:
-                observation = await check(authenticated_client, item.url, CHECK_DEADLINE_SECONDS, api_token=token)
+            observation = await check(authenticated_client, item.url, CHECK_DEADLINE_SECONDS, api_token=token)
     outcome = classify(observation)
     recorded = await store.record(pool, item, observation, outcome, NOTIFY_CHANNEL)
     fields = {"resource": str(item.resource_id), "outcome": outcome, "status": observation.status,
@@ -68,7 +66,7 @@ async def run(stop: asyncio.Event) -> None:
     cipher = load_cipher()
     pool = await connect_retrying(lambda: asyncpg.create_pool(DATABASE_URL, min_size=1, max_size=BATCH + 1), log)
     log.info("started", extra={"fields": {"batch": BATCH, "lease_seconds": LEASE_SECONDS}})
-    async with new_client() as client:
+    async with new_client() as client, new_client(authenticated=True) as authenticated_client:
         try:
             while not stop.is_set():
                 try:
@@ -79,7 +77,8 @@ async def run(stop: asyncio.Event) -> None:
                     claimed = []
                 if claimed:
                     results = await asyncio.gather(
-                        *(check_one(pool, client, item, cipher) for item in claimed), return_exceptions=True
+                        *(check_one(pool, client, authenticated_client, item, cipher) for item in claimed),
+                        return_exceptions=True,
                     )
                     for item, result in zip(claimed, results):
                         if isinstance(result, Exception):

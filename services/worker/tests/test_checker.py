@@ -6,7 +6,7 @@ from uuid import uuid4
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
-from worker.checker import check
+from worker.checker import RejectCookies, check
 from worker.classify import classify
 from worker.resource_credentials import decrypt_token
 
@@ -36,17 +36,43 @@ class CheckerTests(IsolatedAsyncioTestCase):
             ("HEAD", "Bearer wrong"), ("HEAD", "Bearer demo-token"), ("GET", "Bearer demo-token"),
         ])
 
-    async def test_authenticated_check_does_not_follow_redirects(self):
-        # Keep the configured endpoint as the only recipient of the token.
+    async def test_authenticated_redirects_only_forward_token_to_the_original_origin(self):
+        # Follow same-origin canonicalization and visit a signed URL without the bearer token.
+        requests = []
+
+        def handler(request):
+            requests.append((str(request.url), request.headers.get("Authorization"), request.headers.get("Cookie")))
+            targets = {
+                "/r/x": "/r/x/",
+                "/r/x/": "https://other.example.com/download",
+                "/download": "https://site.example.com/return",
+            }
+            if request.url.path in targets:
+                return httpx.Response(302, headers={"location": targets[request.url.path], "set-cookie": "session=private"})
+            return httpx.Response(200)
+
+        url = "https://site.example.com/r/x"
+        async with client(handler) as c:
+            c.cookies.jar.set_policy(RejectCookies())
+            self.assertEqual(classify(await check(c, url, api_token="demo-token")), "ok")
+            self.assertFalse(c.cookies)
+        self.assertEqual(requests, [
+            (url, "Bearer demo-token", None),
+            (url + "/", "Bearer demo-token", None),
+            ("https://other.example.com/download", None, None),
+            ("https://site.example.com/return", None, None),
+        ])
+
+    async def test_authenticated_redirect_does_not_downgrade_to_http(self):
         requests = []
 
         def handler(request):
             requests.append(str(request.url))
-            return httpx.Response(302, headers={"location": "https://other.example.com/r/x"})
+            return httpx.Response(302, headers={"location": "http://site.example.com/plain"})
 
         url = "https://site.example.com/r/x"
         async with client(handler) as c:
-            self.assertEqual((await check(c, url, api_token="demo-token")).status, 302)
+            self.assertEqual((await check(c, url, api_token="demo-token")).error, "InvalidURL")
         self.assertEqual(requests, [url])
 
     async def test_cleartext_is_limited_to_opt_in_fake_site(self):

@@ -105,6 +105,11 @@ function connect(id, currentSelection) {
     const snapshot = JSON.parse(data);
     if (selection === currentSelection && snapshot.type === "course.snapshot" && snapshot.course.id === id) {
       requestVersion++;
+      if (snapshot.course_role && snapshot.course_role !== accountSession.courses[id]) {
+        accountSession.courses[id] = snapshot.course_role;
+        byId("register-panel").hidden = snapshot.course_role !== "staff";
+        void loadEmailPreference(id, currentSelection);
+      }
       renderResources(snapshot.resources);
     }
   };

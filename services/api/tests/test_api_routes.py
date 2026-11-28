@@ -132,6 +132,16 @@ class DatabaseRoutesTests(TestCase):
         self.assertEqual(resource.url, "https://example.com/lecture")
         self.session.scalar.assert_awaited_once()
 
+    def test_resource_write_calls_postgresql_notify_on_configured_channel(self):
+        app.state.registry.notify_channel = "resource_updates"
+        resource_id = uuid4()
+        self.session.scalar.return_value = resource_id
+        response = self.client.delete(f"{RESOURCES}/{resource_id}")
+        self.assertEqual(response.status_code, 204, response.text)
+        notification = self.session.execute.await_args.args[0].compile()
+        self.assertIn("pg_notify(", str(notification))
+        self.assertEqual(set(notification.params.values()), {"resource_updates", "course:ece1779"})
+
     def test_patch_rejects_null_url(self):
         # A registered resource must always have a URL.
         self.assertEqual(self.client.patch(f"{RESOURCES}/{uuid4()}", json={"url": None}).status_code, 422)
@@ -193,6 +203,10 @@ class DatabaseRoutesTests(TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertNotIn("api_token", response.json())
         self.assertTrue(cipher.decrypt(credential.token_ciphertext).endswith(b"\x00replacement"))
+        resolution = self.session.execute.await_args.args[0].compile()
+        self.assertIn("UPDATE incidents SET resolved_at=", str(resolution))
+        self.assertIn("incidents.resolved_at IS NULL", str(resolution))
+        self.assertEqual(set(resolution.params.values()), {now, resource.id})
         self.assertIsNone(resource.lease_token)
         self.assertIsNone(resource.state)
         response = self.client.patch(path, json={"url": "https://other.example.com/lecture"})

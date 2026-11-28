@@ -71,7 +71,7 @@ Use HTTPS for secure session cookies on Swarm. Local Compose allows cookies on l
 
 ## Bearer tokens for monitored resources
 
-Course staff can supply a token when registering or editing a resource on a service that permits this use. EduPulse encrypts it with Fernet before writing it to PostgreSQL. The token is write-only, and the worker sends it as `Authorization: Bearer <token>` over HTTPS. Use the final URL because authenticated checks stop at redirects. Changing the URL clears the saved token unless the same patch supplies a replacement.
+Course staff can supply a token when registering or editing a resource on a service that permits this use. EduPulse encrypts it with Fernet before writing it to PostgreSQL. The token is write-only, and the worker sends it as `Authorization: Bearer <token>` over HTTPS. The worker keeps the token on same-origin redirects and drops it when crossing to another HTTPS origin. Changing the URL clears the saved token unless the same patch supplies a replacement.
 
 On the Swarm manager, create the `resource_token_key` Docker secret once before deploying a stack that includes resource authentication. Keep a secure backup of the key for database restores.
 

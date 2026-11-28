@@ -34,6 +34,14 @@ class ResourceRow(RegistryBase):
     lease_token: Mapped[UUID | None]
 
 
+class IncidentRow(RegistryBase):
+    __tablename__ = "incidents"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    resource_id: Mapped[UUID] = mapped_column(ForeignKey("resources.id"))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class CredentialRow(RegistryBase):
     __tablename__ = "credentials"
 

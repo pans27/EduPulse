@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from .api_models import (
     Course, CourseSnapshot, EmailPreference, ReportCreate, Resource, ResourceCreate, ResourcePatch, StudentReport,
 )
-from .registry_models import CourseMemberRow, CourseRow, CredentialRow, ResourceRow, StudentReportRow
+from .registry_models import CourseMemberRow, CourseRow, CredentialRow, IncidentRow, ResourceRow, StudentReportRow
 from .resource_credentials import accepts_token
 
 
@@ -147,7 +147,8 @@ class PostgresRegistry:
                 now = await session.scalar(select(func.now())) if monitoring_changed else None
                 for name, value in changes.items():
                     setattr(resource, name, value)
-                if "url" in changes or credential_changed:
+                target_changed = "url" in changes or credential_changed
+                if target_changed:
                     resource.state = None
                     resource.consecutive_failures = 0
                 if now is not None:
@@ -156,6 +157,13 @@ class PostgresRegistry:
                     # Fence stale results while keeping the lease deadline to prevent overlapping checks.
                     resource.lease_token = None
                 await self._flush_resource(session)
+                if target_changed:
+                    # Close the previous target's incident without announcing a recovery.
+                    await session.execute(
+                        update(IncidentRow)
+                        .where(IncidentRow.resource_id == resource_id, IncidentRow.resolved_at.is_(None))
+                        .values(resolved_at=now)
+                    )
                 await self.notify_change(session, resource.id)
             return Resource.model_validate(resource, from_attributes=True)
 
@@ -222,4 +230,4 @@ class PostgresRegistry:
     async def notify_change(self, session: AsyncSession, payload: UUID | str) -> None:
         # Publish an invalidation in the same transaction as the write.
         if self.notify_channel:
-            await session.execute(select(func.pgnotify_change(self.notify_channel, str(payload))))
+            await session.execute(select(func.pg_notify(self.notify_channel, str(payload))))

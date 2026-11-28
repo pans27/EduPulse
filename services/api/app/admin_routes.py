@@ -97,6 +97,7 @@ async def assign_user_role(assignment: RoleAssignment, request: Request) -> None
                 set_={"role": assignment.role},
             )
         )
+        await request.app.state.registry.notify_change(session, f"course:{assignment.course_id}")
 
 
 @router.get("/courses/{course_id}/members")
@@ -128,6 +129,7 @@ async def change_course_role(course_id: str, user_id: UUID, data: CourseRole, re
         )
         if changed is None:
             raise HTTPException(404, "Course membership not found")
+        await request.app.state.registry.notify_change(session, f"course:{course_id}")
 
 
 @router.delete("/courses/{course_id}/members/{user_id}", status_code=204)
