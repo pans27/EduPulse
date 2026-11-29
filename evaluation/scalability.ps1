@@ -23,6 +23,24 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $course = "eval-scale-$Workers-$RunId"
+function Invoke-Docker([string[]]$DockerArgs) {
+    $previous = $ErrorActionPreference
+
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = & docker @DockerArgs
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+
+    if ($exitCode -ne 0) {
+        throw "Docker command failed with exit code $exitCode"
+    }
+
+    return $output
+}
 
 if (-not (Test-Path 'docker-compose.yml') -and -not (Test-Path 'compose.yaml') -and -not (Test-Path 'compose.yml')) {
     throw 'Run this script from the EduPulse repository root.'
@@ -32,15 +50,13 @@ function Invoke-Psql([string]$Sql, [switch]$Terse) {
     $args = @('compose','exec','-T','postgres','psql','-v','ON_ERROR_STOP=1','-U','edupulse','-d','edupulse')
     if ($Terse) { $args += @('-A','-t') }
     $args += @('-c',$Sql)
-    $out = & docker @args
-    if ($LASTEXITCODE -ne 0) { throw "PostgreSQL command failed: $Sql" }
+    $out = Invoke-Docker $args
     return ($out -join "`n")
 }
 
 Write-Host "Experiment: $course; workers=$Workers; resources=$ResourceCount; delay_ms=$DelayMs"
 Write-Host 'Stopping current local Worker replicas to isolate the test...'
-& docker compose stop worker
-if ($LASTEXITCODE -ne 0) { throw 'Failed to stop local Workers.' }
+Invoke-Docker @('compose', 'stop', 'worker')
 
 # One course per run prevents the benchmark from including older observations.
 # Use a UTC-compatible timestamptz from PostgreSQL; do not depend on local clock.
@@ -63,8 +79,7 @@ Write-Host "Common scheduled due timestamp: $due"
 
 # Record timestamp before starting workers for transparent timing context.
 Write-Host "Starting $Workers Worker replicas..."
-& docker compose up -d --scale "worker=$Workers" worker
-if ($LASTEXITCODE -ne 0) { throw 'Failed to start Workers.' }
+Invoke-Docker @('compose', 'up', '-d', '--scale', "worker=$Workers", 'worker')
 
 try {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
@@ -79,7 +94,7 @@ try {
     if ($completed -ne $ResourceCount) { throw "Timed out at $completed / $ResourceCount completed" }
 } finally {
     Write-Host 'Stopping benchmark Worker replicas...'
-    & docker compose stop worker
+    Invoke-Docker @('compose', 'stop', 'worker')
 }
 
 $sql = @"
