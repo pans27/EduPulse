@@ -97,3 +97,56 @@ Two distinct, otherwise equivalent experiment courses were used. Each contained 
 ## General limitations / follow-up
 
 The tests use a fake site and local Docker Compose, not a controlled production load test. If schedule permits, repeat scalability runs several times and report variance. A direct queue-lag measurement would require recording claim/start times rather than inferring them from result timestamps. Avoid interpreting absence of duplicate check rows in one workload as a formal concurrency guarantee.
+## HTTP Failure Detection: Login Wall Experiment
+
+### Objective
+
+Evaluate whether EduPulse can identify a login wall when a monitored course resource redirects to a login page that returns HTTP 200.
+
+### Experimental Setup
+
+We used the local Fake Course Site to simulate an authentication-related access failure.
+
+- Test resource: `http-login-test-20261129`
+- Initial response: HTTP 302 Redirect
+- Redirect destination: `/login`
+- Final response: HTTP 200 OK
+- Detection method: HTTP redirect inspection and final URL classification
+
+### Experimental Results
+
+The HTTP client successfully followed the redirect and received a final HTTP 200 response from the login page.
+
+The Worker correctly identified the response as an authentication failure rather than a healthy resource.
+
+| Metric | Observed Result |
+|---|---|
+| Initial HTTP status | 302 |
+| Final HTTP status | 200 |
+| Final URL | `/login?next=/r/http-login-test-20261129` |
+| Worker outcome | `auth` |
+| Resource state | `AUTH_REQUIRED` |
+| Consecutive failures | 0 |
+| Recorded HTTP latency | 18 ms |
+| Incident | Open |
+
+The result was also verified in PostgreSQL:
+
+- Check result ID: `a5220335-ed9d-40ac-a416-5bec8d46e425`
+- HTTP status: 200
+- Outcome: `auth`
+- Error message: NULL
+
+### Analysis
+
+This experiment demonstrates that HTTP status codes alone are insufficient to determine whether a course resource is accessible.
+
+Although the login page returned HTTP 200, EduPulse inspected the final redirect URL and correctly classified the resource as `AUTH_REQUIRED`.
+
+This prevents login pages from being incorrectly reported as healthy course resources.
+
+### Conclusion
+
+The login wall detection mechanism worked as expected in the controlled experiment. The Worker correctly distinguished an authentication-related access failure from a successful resource response and persisted the result in PostgreSQL.
+
+
