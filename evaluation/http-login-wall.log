@@ -1,0 +1,6 @@
+﻿
+worker-1  | {"ts": "2026-11-29T23:48:37", "level": "INFO", "service": "worker", "instance": "ec9aebcbf53f:1", "msg":
+ "state changed", "resource": "6693bc7c-374c-4b86-a6c9-4eaa06f67bb6", "outcome": "auth", "status": 200, "latency_ms"
+: 18, "error": null, "state": "AUTH_REQUIRED", "failures": 0, "from": null, "incident": "open", "emails_queued": 0}
+
+
