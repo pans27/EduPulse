@@ -20,19 +20,23 @@ EduPulse gives a course centralized place to register resources, see their statu
 
 ## Technical Stack
 
-| Layer | Implementation |
+
+| Component | Technology |
 |---|---|
-| Dashboard and API | HTML, CSS, and JavaScript served by FastAPI and Uvicorn. REST handles accounts, administration, and resource changes. WebSockets push course snapshots. |
-| Application state | PostgreSQL 18, Alembic migrations, SQLAlchemy in the API, and asyncpg in the worker, dispatcher, and API listener. |
-| Monitoring and notification | Python workers use HTTPX to check resources. A separate dispatcher delivers an outbox through a DigitalOcean Function and SendGrid. |
-| Cloud and orchestration | Docker Swarm on three DigitalOcean Droplets, a DigitalOcean Volume for PostgreSQL, images in DigitalOcean Container Registry, and Nginx with Let's Encrypt TLS. |
-| Development and operations | Docker Compose, a controllable fake course site, a local mail sink, structured service logs, and DigitalOcean Droplet and Uptime monitoring. |
+| Containerization and orchestration | Docker images, Docker Compose locally, and Docker Swarm in the cloud |
+| Cloud infrastructure | DigitalOcean Droplets, Volumes, and Container Registry |
+| Reverse proxy and TLS | Nginx and Let's Encrypt |
+| API and dashboard | FastAPI, Uvicorn, and HTML/CSS/JavaScript |
+| Workers and dispatcher | Python, asyncio, HTTPX, and asyncpg |
+| Database and schema | PostgreSQL 18, Alembic, and SQLAlchemy |
+| Email integration | DigitalOcean Functions and SendGrid |
+| Observability | DigitalOcean Monitoring and Uptime |
 
 ```mermaid
 flowchart LR
     Staff("Course staff")
     Students("Students")
-    Uptime("DigitalOcean Uptime<br/>Health checks from three regions")
+    Uptime("DigitalOcean Uptime")
 
     subgraph Swarm["Docker Swarm · 3 DigitalOcean Droplets"]
         Nginx("Nginx<br/>HTTPS and WebSockets")
@@ -65,7 +69,7 @@ flowchart LR
     Worker1 -->|HEAD or GET| Sites("External course sites")
     Worker2 --> Sites
     Dispatcher --> Function("DigitalOcean Function") --> SendGrid("SendGrid")
-    SendGrid --> Inbox("Email inboxes<br/>Active staff and opted-in students")
+    SendGrid --> Inbox("Email inboxes")
 
     classDef storage fill:#cdf7ee,stroke:#11756c,color:#124b48
     class DB,Volume storage
@@ -74,21 +78,24 @@ flowchart LR
 
 ## Features
 
-EduPulse combines course access management, scheduled resource monitoring, live status, issue reporting, and incident email. Containerized API and worker replicas share persistent state in PostgreSQL, and cloud monitoring measures the health of the deployed service.
+Students can report an issue from the course dashboard to request a recheck. Staff can follow the same resource status and receive an alert when the worker confirms an incident.
 
 ### How a check becomes an alert
 
 1. Course staff register a URL and check interval. They can set an expected release time, or supply a bearer token for an endpoint that supports token-based access.
 2. Workers poll for due resources and claim up to 10 per batch by default. PostgreSQL row locks with `FOR UPDATE SKIP LOCKED` let workers claim different rows. A 30-second lease allows work to be reclaimed if a worker dies, and a lease token rejects stale results. The HTTP request runs outside the database transaction.
 3. The worker checks with `HEAD` and falls back to `GET` on HTTP 405 or 501. A successful response is **HEALTHY** or **DEGRADED** based on latency. Authentication failures can become **AUTH_REQUIRED** immediately. Other failures generally enter **SUSPECT** and are rechecked within 15 seconds or sooner when the configured interval is shorter. Three consecutive failures confirm **DOWN**, or **MISSING** for a scheduled resource still returning not found after release. A pre-release not-found result is expected and does not count toward an incident.
-4. One PostgreSQL transaction records the result, advances the schedule, updates any incident, and queues recipient-specific email rows when needed. The worker publishes resource state changes with `NOTIFY`. API replicas listen and send fresh, authorized course snapshots. The dashboard shows the check interval because its live updates do not carry every change to the next scheduled check.
-5. The dispatcher claims outbox rows independently and retries transient failures with backoff. Active course staff receive incident emails. Active students receive them if they opted in for that course. The outbox makes delivery **at least once**. If a dispatcher crashes after acceptance but before recording success, the same outbox ID is reused as the email Message-ID and the mailbox may receive a duplicate.
+4. One PostgreSQL transaction records the result, advances the schedule, updates any incident, and queues recipient-specific email rows when needed. For **real-time updates**, the worker publishes state changes with `NOTIFY`. Each API replica sends fresh, authorized course snapshots over WebSockets, so reconnecting users can see the current status. The dashboard shows the check interval because live updates do not carry every change to the next scheduled check.
+5. For **serverless email delivery**, the dispatcher claims outbox rows and invokes a bearer-authenticated DigitalOcean Function that calls SendGrid. The Function keeps the SendGrid key outside Swarm. Active course staff receive incident emails, and active students receive them if they opted in. The dispatcher retries transient failures with backoff. Delivery is **at least once**, so a crash after provider acceptance can result in another email with the same Message-ID.
 
-### Security, monitoring, and trade-offs
+### Course requirements and operational features
 
+- **Containerization and local development.** Compose runs a local stack with automatic schema initialization, a controllable fake site, and a mail sink. This lets the team reproduce outages and inspect incident emails locally. The dispatcher reuses the worker image. See [Docker Compose](docker-compose.yml).
+- **Cloud orchestration and load balancing.** Nginx forwards requests to the Swarm `api` service, whose virtual IP balances connections across API replicas. Workers claim different jobs from the shared queue, so increasing replicas can increase throughput. See the [Swarm stack](infra/swarm/stack.yml).
+- **Persistent state.** The local named volume and the attached DigitalOcean Volume let EduPulse retain its PostgreSQL data when containers are replaced. The cloud bind mount prevents PostgreSQL from starting with an empty database on the Droplet if the Volume is unavailable. PostgreSQL and Nginx run on the manager, so losing that node still interrupts public access. See the [storage runbook](infra/swarm/README.md#postgresql-volume).
+- **Security enhancements.** Course roles limit resource changes to authorized staff.
 - Accounts use Argon2 password hashes and eight-hour sessions. PostgreSQL stores session token hashes, and logout revokes the session across API replicas. The cloud stack uses secure cookies over HTTPS.
 - The API encrypts resource tokens with Fernet before writing to the credentials table. The API and worker share a Docker secret for the key. Tokens are write-only. A same-origin redirect can keep its bearer token, while a cross-origin HTTPS redirect drops it. Changing a resource URL clears the saved token unless staff supply a replacement.
-- Swarm runs three API replicas, two check workers, and one email dispatcher. PostgreSQL and Nginx are on the manager. The persistent Volume preserves database state across container recreation, while losing the manager still interrupts the database and public ingress. PostgreSQL also serves as the durable job queue, which keeps the stack smaller and makes database capacity a scaling consideration.
 - `GET /live` checks the API process for container health. `GET /health` also checks PostgreSQL and returns HTTP 503 if it is unavailable. This lets DigitalOcean Uptime detect dependency outages without making the container health check restart API replicas solely because PostgreSQL is unavailable.
 - Operators can inspect worker and dispatcher JSON logs. The System health panel reads the admin-only `/api/metrics` endpoint for five-minute check throughput and failure rate, check and email queue lag, and recent terminal email failures. Check failure rate counts HTTP outcomes classified as errors, not found, or authentication failures. Incident rules apply separately. DigitalOcean monitors Droplet CPU, memory, disk and load, plus public uptime, latency, and certificate expiry. See the [monitoring setup and rehearsals](infra/swarm/README.md).
 
