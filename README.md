@@ -1,4 +1,4 @@
-# EduPulse | ECE1779 Final Project Report
+﻿# EduPulse | ECE1779 Final Project Report
 
 **Team 26** · [Live dashboard](https://138-197-173-188.sslip.io/dashboard/) · [API documentation](https://138-197-173-188.sslip.io/docs) · [Video demo](#video-demo)
 
@@ -12,11 +12,11 @@
 
 ## Motivation
 
-Course materials often live across several sites. A broken assignment link or a recording that misses its release can affect an entire class before staff hear about it. Students also need a way to report what they see, since intermittent failures and authentication walls can be hard to reproduce.
+Course materials often live across several sites. A broken assignment link or a recording that misses its release can affect an entire class before staff hear about it. When students each send an email about the same problem, staff have to sort through duplicated messages and students have no shared place to check the status.
 
 ## Objectives
 
-EduPulse gives a course one place to register resources, see their status, and report issues. We aimed to confirm persistent outages without alerting on every transient failure, support scheduled releases and approved bearer-token checks, and notify the people who can act. We also aimed to make monitoring survive container restarts, scale across workers, and produce evidence that explains delays and outages.
+EduPulse gives a course centralized place to register resources, see their status, and report issues. We aimed to confirm persistent outages without alerting on every transient failure, support scheduled releases and approved bearer-token checks, and notify stakeholders. We also aimed to make monitoring survive container restarts, and produce evidence that explains delays and outages.
 
 ## Technical Stack
 
