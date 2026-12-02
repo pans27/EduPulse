@@ -1,104 +1,212 @@
-# EduPulse
+# EduPulse | ECE1779 Final Project Report
 
-ECE1779 final project: course resource monitoring. See [docs/proposal.md](docs/proposal.md).
+**Team 26** · [Live dashboard](https://138-197-173-188.sslip.io/dashboard/) · [API documentation](https://138-197-173-188.sslip.io/docs) · [Video demo](#video-demo)
 
-## Local quickstart
+## Team Information
 
-Requires Docker Desktop and Python. From the repository root, copy `.env.example` to `.env` if needed and generate the local resource token key once. Keep the same key across restarts. Compose applies the PostgreSQL migrations before starting the API.
+| Team member | Student number | Preferred email |
+|---|---|---|
+| Carla Pan | 1005884884 | carla.pan@mail.utoronto.ca |
+| Byan Zhu | 1013970865 | baiyang.zhu@mail.utoronto.ca |
+| Yuan Liu | 1013465386 | vianne.liu@mail.utoronto.ca |
 
-```sh
-cp .env.example .env
+## Motivation
+
+Course materials often live across several sites. A broken assignment link or a recording that misses its release can affect an entire class before staff hear about it. Students also need a way to report what they see, since intermittent failures and authentication walls can be hard to reproduce.
+
+## Objectives
+
+EduPulse gives a course one place to register resources, see their status, and report issues. We aimed to confirm persistent outages without alerting on every transient failure, support scheduled releases and approved bearer-token checks, and notify the people who can act. We also aimed to make monitoring survive container restarts, scale across workers, and produce evidence that explains delays and outages.
+
+## Technical Stack
+
+| Layer | Implementation |
+|---|---|
+| Dashboard and API | HTML, CSS, and JavaScript served by FastAPI and Uvicorn. REST handles accounts, administration, and resource changes. WebSockets push course snapshots. |
+| Application state | PostgreSQL 18, Alembic migrations, SQLAlchemy in the API, and asyncpg in the worker, dispatcher, and API listener. |
+| Monitoring and notification | Python workers use HTTPX to check resources. A separate dispatcher delivers an outbox through a DigitalOcean Function and SendGrid. |
+| Cloud and orchestration | Docker Swarm on three DigitalOcean Droplets, a DigitalOcean Volume for PostgreSQL, images in DigitalOcean Container Registry, and Nginx with Let's Encrypt TLS. |
+| Development and operations | Docker Compose, a controllable fake course site, a local mail sink, structured service logs, and DigitalOcean Droplet and Uptime monitoring. |
+
+```mermaid
+flowchart LR
+    Staff("Course staff")
+    Students("Students")
+    Uptime("DigitalOcean Uptime<br/>Health checks from three regions")
+
+    subgraph Swarm["Docker Swarm · 3 DigitalOcean Droplets"]
+        Nginx("Nginx<br/>HTTPS and WebSockets")
+        API1("FastAPI 1")
+        API2("FastAPI 2")
+        API3("FastAPI 3")
+        DB[("PostgreSQL 18<br/>Application state and queues")]
+        Worker1("Check worker 1")
+        Worker2("Check worker 2")
+        Fake("Fake course site")
+        Dispatcher("Email dispatcher")
+
+        Nginx <--> API1
+        Nginx <--> API2
+        Nginx <--> API3
+        API1 <--> DB
+        API2 <--> DB
+        API3 <--> DB
+        DB <--> Worker1
+        DB <--> Worker2
+        Worker1 --> Fake
+        Worker2 --> Fake
+        DB <-->|Outbox| Dispatcher
+    end
+
+    Staff <--> Nginx
+    Students <--> Nginx
+    Uptime -.->|/health| Nginx
+    DB --- Volume("DigitalOcean Volume")
+    Worker1 -->|HEAD or GET| Sites("External course sites")
+    Worker2 --> Sites
+    Dispatcher --> Function("DigitalOcean Function") --> SendGrid("SendGrid")
+    SendGrid --> Inbox("Email inboxes<br/>Active staff and opted-in students")
+
+    classDef storage fill:#cdf7ee,stroke:#11756c,color:#124b48
+    class DB,Volume storage
+    style Swarm stroke-dasharray: 6 4
+```
+
+## Features
+
+EduPulse combines course access management, scheduled resource monitoring, live status, issue reporting, and incident email. Containerized API and worker replicas share persistent state in PostgreSQL, and cloud monitoring measures the health of the deployed service.
+
+### How a check becomes an alert
+
+1. Course staff register a URL and check interval. They can set an expected release time, or supply a bearer token for an endpoint that supports token-based access.
+2. Workers poll for due resources and claim up to 10 per batch by default. PostgreSQL row locks with `FOR UPDATE SKIP LOCKED` let workers claim different rows. A 30-second lease allows work to be reclaimed if a worker dies, and a lease token rejects stale results. The HTTP request runs outside the database transaction.
+3. The worker checks with `HEAD` and falls back to `GET` on HTTP 405 or 501. A successful response is **HEALTHY** or **DEGRADED** based on latency. Authentication failures can become **AUTH_REQUIRED** immediately. Other failures generally enter **SUSPECT** and are rechecked within 15 seconds or sooner when the configured interval is shorter. Three consecutive failures confirm **DOWN**, or **MISSING** for a scheduled resource still returning not found after release. A pre-release not-found result is expected and does not count toward an incident.
+4. One PostgreSQL transaction records the result, advances the schedule, updates any incident, and queues recipient-specific email rows when needed. The worker publishes resource state changes with `NOTIFY`. API replicas listen and send fresh, authorized course snapshots. The dashboard shows the check interval because its live updates do not carry every change to the next scheduled check.
+5. The dispatcher claims outbox rows independently and retries transient failures with backoff. Active course staff receive incident emails. Active students receive them if they opted in for that course. The outbox makes delivery **at least once**. If a dispatcher crashes after acceptance but before recording success, the same outbox ID is reused as the email Message-ID and the mailbox may receive a duplicate.
+
+### Security, monitoring, and trade-offs
+
+- Accounts use Argon2 password hashes and eight-hour sessions. PostgreSQL stores session token hashes, and logout revokes the session across API replicas. The cloud stack uses secure cookies over HTTPS.
+- The API encrypts resource tokens with Fernet before writing to the credentials table. The API and worker share a Docker secret for the key. Tokens are write-only. A same-origin redirect can keep its bearer token, while a cross-origin HTTPS redirect drops it. Changing a resource URL clears the saved token unless staff supply a replacement.
+- Swarm runs three API replicas, two check workers, and one email dispatcher. PostgreSQL and Nginx are on the manager. The persistent Volume preserves database state across container recreation, while losing the manager still interrupts the database and public ingress. PostgreSQL also serves as the durable job queue, which keeps the stack smaller and makes database capacity a scaling consideration.
+- `GET /live` checks the API process for container health. `GET /health` also checks PostgreSQL and returns HTTP 503 if it is unavailable. This lets DigitalOcean Uptime detect dependency outages without making the container health check restart API replicas solely because PostgreSQL is unavailable.
+- Operators can inspect worker and dispatcher JSON logs. The System health panel reads the admin-only `/api/metrics` endpoint for five-minute check throughput and failure rate, check and email queue lag, and recent terminal email failures. Check failure rate counts HTTP outcomes classified as errors, not found, or authentication failures. Incident rules apply separately. DigitalOcean monitors Droplet CPU, memory, disk and load, plus public uptime, latency, and certificate expiry. See the [monitoring setup and rehearsals](infra/swarm/README.md).
+
+## User Guide
+
+| Role | Steps |
+|---|---|
+| Administrator | Open **Administration**, create a course, then assign a registered user's email to the course as **Student** or **Course staff**. Under **Manage course members**, select a course to view members, change an existing course role, or remove a membership. Use **System health** to investigate stalled checks or email delivery. |
+| Course staff | Select an assigned course and use **Register a resource**. Enter its name, URL, and check interval in seconds. Optionally enter an expected release using your local time or a bearer token. Use **Edit** to update settings or replace or remove a token. Use **Delete** only when you want to remove the resource and its associated history. |
+| Student | Register with an email address, sign in, and ask an administrator to add you to the course. Select the course to see live resource states. Use **Report issue** on a resource and describe what you observed. The report advances the next check, and a request made during an in-flight check is retained for a follow-up. Enable **Email me about incidents in this course** to opt in. You can turn it off for future alerts. |
+
+Students start opted out. Course roles apply only to the selected course. An administrator who wants to register or view a course's resources also needs the appropriate course membership. The [demo walkthrough](docs/demo-script.md) describes a longer demonstration of the system.
+
+## Development Guide
+
+### Environment Setup and Configuration
+
+Install Docker Desktop or Docker Engine with Compose v2, plus Python 3 for generating the local encryption key. Run the following from the repository root. In PowerShell, use `if (!(Test-Path .env)) { Copy-Item .env.example .env }` for the first line, and use `py` in place of `python` if that is your launcher.
+
+```bash
+test -f .env || cp .env.example .env
 python -c "from pathlib import Path; import base64, secrets; key = Path('secrets/resource_token_key'); key.parent.mkdir(exist_ok=True); key.exists() or key.open('xb').write(base64.urlsafe_b64encode(secrets.token_bytes(32)))"
 docker compose up -d --build --wait
+docker compose ps
+docker compose logs migrate
 ```
 
-| Service | URL |
+The [local environment template](.env.example) supplies the database settings and fake-site control token. The key-generation command preserves an existing key. Keep that key with any backups of the local database, and keep both `.env` and the key out of Git. Real SendGrid credentials are unnecessary for local testing. **Credentials sent to TA** is a submission item awaiting team confirmation.
+
+### Database Initialization
+
+Compose waits for PostgreSQL to become healthy, runs `alembic upgrade head` in the one-shot `migrate` service, then starts the API, worker, and dispatcher. An exited migration container is expected after a successful run.
+
+On a fresh local database, sign in with `admin@edupulse.example.com` and password `ece1779edupulse`. Compose sets `EDUPULSE_LOCAL_TESTING=1` for the demo seed, local HTTP cookies, and token checks over HTTP to the internal fake site. Swarm leaves that flag unset. Use addresses such as `student@example.com` for fixture accounts because special-use suffixes such as `.test` and `.local` are rejected.
+
+### Storage Configuration
+
+The `pgdata` named volume is mounted at `/var/lib/postgresql`. `docker compose down` stops the stack and retains the database. Removing the volume with `-v` erases local database data.
+
+### Local Development and Testing
+
+| Local service | URL |
 |---|---|
-| Dashboard | http://localhost/ |
-| Swagger UI | http://localhost/docs |
-| Fake course site | http://localhost:8001/r/lecture5 |
+| Dashboard | [http://localhost/dashboard/](http://localhost/dashboard/) |
+| Administration | [http://localhost/dashboard/admin/](http://localhost/dashboard/admin/) |
+| API health and Swagger UI | [http://localhost/health](http://localhost/health) and [http://localhost/docs](http://localhost/docs) |
+| Fake site from the host | [http://localhost:8001/r/lecture5](http://localhost:8001/r/lecture5) |
+| Local email sink | [http://localhost:8003/messages](http://localhost:8003/messages) |
 
-Compose binds published ports to loopback. The ignored `docker-compose.local.yml` is optional for personal ports or a different project name. Use `docker compose down` to stop the stack and keep the database volume.
+Use `http://fake-site:8000/r/lecture5` when registering the URL in EduPulse. The worker resolves the Compose service name on its Docker network.
 
-## API endpoints
+#### Verify the main workflows
 
-| Endpoint | Behavior |
-|---|---|
-| `GET /live` | Confirms FastAPI is running. Used by the API container healthcheck. |
-| `GET /health` | Checks PostgreSQL connectivity and returns 503 if it is unavailable. |
-| `POST /api/courses/{course_id}/resources` | Registers an HTTP(S) resource with a name, check interval in seconds, optional timezone-aware release time, and optional bearer token. |
-| `GET /api/courses/{course_id}/resources` | Lists resources and their current state. A new resource has a null state pending its first result. |
-| `GET /api/courses/{course_id}/resources/{resource_id}` | Reads a single resource within its course. |
-| `GET /api/courses/{course_id}/email-preference` | Reads the signed-in member's incident email preference for the course. |
-| `PUT /api/courses/{course_id}/email-preference` | Lets students set their own preference with `{"email_opt_in": true}` or `false`. |
-| `PATCH /api/courses/{course_id}/resources/{resource_id}` | Lets course staff edit settings, replace a bearer token, or clear it with `"api_token": null`. |
-| `DELETE /api/courses/{course_id}/resources/{resource_id}` | Lets course staff permanently delete a resource and its checks, incidents, reports, and queued alerts. |
-| `POST /api/courses/{course_id}/resources/{resource_id}/reports` | Records a description and makes the resource immediately due. |
-| `WS /api/courses/{course_id}/ws` | Sends a `course.snapshot` on connect and when a resource is registered or reported. Reconnecting reads the current snapshot. |
-| `GET /api/metrics` | Returns counts of registered resources and student reports in PostgreSQL. |
+1. **Health and migrations.** Request `/live` and `/health`. Expect both to return HTTP 200, and `/health` to include `"database":"ok"`. Check that the migration exited successfully with `docker compose ps -a migrate`.
+2. **Permissions and live updates.** Create a course and assign the demo admin as staff. Register a second account in a private browser window and assign it as student. Register the internal fake lecture URL with a five-second check interval. Both views should reach **HEALTHY**. Switch the student's role to staff and check that the open dashboard gains staff controls. Switch back to student, then submit a report and confirm the worker rechecks the resource.
+3. **Incident and recovery emails.** Opt the student in, then run `bash scripts/fake.sh set lecture5 server_error` from Bash or Git Bash. Expect the live state to progress through **SUSPECT** to **DOWN**. Inspect the mail sink for the incident alert to staff and the opted-in student. Run `bash scripts/fake.sh ok lecture5`, then wait for **HEALTHY** and the recovery email. Repeat with the student opted out to verify that newly queued alerts go only to staff. Track the specific resource and recipients if the sink already contains messages.
+4. **Protected resource.** Register `http://fake-site:8000/r/token-protected` with `demo-resource-token`. Expect **HEALTHY**. Replace the token with a wrong value and expect **AUTH_REQUIRED**, then restore it and verify recovery. Resource responses in Swagger UI omit the token.
+5. **Persistence.** Run `docker compose down` and then the startup command again. The course and resource should still be available. This verifies reuse of the local volume.
 
-## Database authentication
+For automated unit tests with Python 3.12, create and activate a virtual environment, then run from the repository root:
 
-Local and deployed APIs require PostgreSQL-backed accounts. Login issues a random session cookie and stores its hash in PostgreSQL. Sessions expire eight hours after sign-in, and logout revokes the session across API replicas. Staff can register resources in their assigned courses. Staff and students can view course resources, receive WebSocket updates, and submit reports. Global metrics require an admin account.
-
-Local Compose sets `EDUPULSE_LOCAL_TESTING=1` to enable demo admin seeding, session cookies over loopback HTTP, and HTTP bearer-token checks to the internal fake site. Swarm leaves this flag unset. On a fresh database, the auth migration seeds `admin@edupulse.example.com` with password `ece1779edupulse`. Users can register with an email address on the dashboard. Administrators can open the separate [Administration page](http://localhost/dashboard/admin/) to create courses and assign users by email. Select a course for staff or students. The administrator role applies across EduPulse.
-
-Use addresses such as `student@example.com` for test accounts. Email validation rejects special-use domains such as `.local` and `.test`.
-
-Students can opt in or out of incident emails from the dashboard for each course. They start opted out. Active staff always receive incident emails for their courses. Preference changes apply to newly queued alerts.
-
-### Bootstrap the production administrator
-
-After the Swarm database migration succeeds, find a running API replica from the manager:
-
-```sh
-docker service ps edupulse_api --filter desired-state=running
-```
-
-SSH into the node running that replica, find the container ID, and replace the example email with the administrator's email.
-
-```sh
-docker ps --filter label=com.docker.swarm.service.name=edupulse_api
-docker exec -it <api-container-id> /usr/local/bin/db-env.sh \
-  python -m app.provision_user admin@example.com --admin
-```
-
-The cloud stack leaves demo seeding disabled. The entrypoint reads the database credentials from the mounted Swarm secret, and the CLI prompts for a unique production password and stores its Argon2 hash. Bootstrap this account before allowing public registration. Rerunning the CLI preserves existing credentials and privileges. Sign in with the admin email to create courses and assign roles on the **Administration** page.
-
-Course updates use `EDUPULSE_RESOURCE_NOTIFY_CHANNEL` with a plain-text resource UUID. The API refreshes WebSocket snapshots from committed PostgreSQL rows. The worker currently checks database connectivity while the monitoring implementation is pending.
-
-Use HTTPS for secure session cookies on Swarm. Local Compose allows cookies on loopback HTTP.
-
-## Bearer tokens for monitored resources
-
-Course staff can supply a token when registering or editing a resource on a service that permits this use. EduPulse encrypts it with Fernet before writing it to PostgreSQL. The token is write-only, and the worker sends it as `Authorization: Bearer <token>` over HTTPS. The worker keeps the token on same-origin redirects and drops it when crossing to another HTTPS origin. Changing the URL clears the saved token unless the same patch supplies a replacement.
-
-On the Swarm manager, create the `resource_token_key` Docker secret once before deploying a stack that includes resource authentication. Keep a secure backup of the key for database restores.
-
-```sh
-openssl rand -base64 32 | tr '+/' '-_' | docker secret create resource_token_key -
-```
-
-For local testing, start Compose using the quickstart and register `http://fake-site:8000/r/token-protected` in the dashboard with the fixture token `demo-resource-token`. The worker should report **HEALTHY** after a successful check. Use the editor to replace it with an incorrect token and confirm the worker reports **AUTH_REQUIRED** after another check. Local Compose permits HTTP bearer checks only to the internal fake site.
-
-## API tests
-
-Run from the repository root with Python 3.12. The tests use mocked PostgreSQL sessions.
-
-```powershell
-python -m pip install -r services/api/requirements-test.txt
-Push-Location services/api
+```bash
+python -m pip install -r services/api/requirements-test.txt -r services/worker/requirements.txt
+cd services/api
 python -m unittest discover -s tests -v
-Pop-Location
+cd ../worker
+python -m unittest discover -s tests -v
 ```
 
-## Repository layout
+The worker store integration tests require `TEST_DATABASE_URL` pointing to a migrated, disposable PostgreSQL database. They claim due jobs and should be run against a dedicated test database. The [worker evaluation guide](evaluation/README.md) links to test cases, read-only SQL probes, and the scalability runner.
 
-| Path | Owner | Contents |
-|---|---|---|
-| `services/api` | Carla | FastAPI REST, auth, WebSocket |
-| `services/worker` | Byan | Check worker (the dispatcher reuses this image) |
-| `services/fake-site` | Yuan | Controllable test target |
-| `infra/` | Yuan | Swarm stack, Nginx, deployment scripts |
-| `functions/` | Yuan | DigitalOcean Function that sends alert emails through SendGrid |
-| `docs/` | All | Proposal and report material |
+## Deployment Information
+
+The deployed dashboard is at [https://138-197-173-188.sslip.io/dashboard/](https://138-197-173-188.sslip.io/dashboard/). The public [health endpoint](https://138-197-173-188.sslip.io/health) returned HTTP 200 with PostgreSQL healthy when checked on December 1, 2026. The Swarm stack is specified in [stack.yml](infra/swarm/stack.yml).
+
+The [Swarm runbook](infra/swarm/README.md) covers provisioning, Volume attachment, secrets, TLS, and monitoring. [`scripts/deploy.sh`](scripts/deploy.sh) builds and pushes tagged images, deploys the stack from the manager, and checks migration completion and service convergence. The [Function deployment guide](functions/README.md) covers its environment and SendGrid setup. Back up the encryption key alongside PostgreSQL so restored credentials remain usable.
+
+For a new production database, after migrations complete, find a running API task with `docker service ps edupulse_api --filter desired-state=running`. On its node, find the container ID with `docker ps --filter label=com.docker.swarm.service.name=edupulse_api` and run:
+
+```bash
+docker exec -it <api-container-id> /usr/local/bin/db-env.sh python -m app.provision_user admin@example.com --admin
+```
+
+Use the administrator's actual email address. The command prompts for a password, and the production stack leaves demo seeding disabled.
+
+### Engineering evidence
+
+| Experiment | Observed outcome and scope |
+|---|---|
+| Local outage and release checks | Three HTTP 500s confirmed **DOWN** in 31.59 seconds from the first observed failure. A scheduled resource with repeated 404s reached **MISSING** about 32.35 seconds after release. The tested intermittent 503 sequence produced no DOWN incidents. |
+| Local scaling | With 200 resources and a configured 500 ms target delay, two workers completed in 8.79 s (22.74 checks/s) and four in 6.34 s (31.54 checks/s). These were single runs on local Compose. |
+| Persistent state | After PostgreSQL container recreation with its volume, the test still had 203 check results, 3 incidents, and 25 resources. This verified container-level persistence. |
+| Cloud rollout and worker-node loss | The Swarm rehearsal recorded 212 successful health requests during an API rolling update and 507 successful requests during a hard power-off of a worker node. The database and ingress remained on the manager during the worker-node test. |
+
+See the [local evaluation results](evaluation/results.md) and [Swarm rehearsal results](infra/swarm/README.md#failover-rehearsal-digitalocean-2026-11-23) for methodology and limitations.
+
+## AI Assistance & Verification (Summary)
+
+We used AI assistance to scaffold and revise API and Compose integration, reason through worker and credential behavior, investigate runtime problems, and organize technical documentation. We reviewed the suggested changes against service boundaries, transaction behavior, and actual deployment configuration.
+
+One representative mistake occurred during an AI-assisted rename of the notification helper. The replacement also changed PostgreSQL's `pg_notify` function name, which broke notifying writes whenever a channel was configured. The original mocked tests left the channel unset. We corrected the SQL call, added a channel-enabled regression test, and used a disposable PostgreSQL instance to exercise resource writes, incident closure, and WebSocket updates. We also checked bearer-token handling with mocked redirects and a real Compose flow that verified ciphertext in PostgreSQL and worker state changes after token replacement or removal.
+
+The required AI interaction record belongs in `ai-session.md`. The team still needs to add the representative interaction excerpts before submission.
+
+## Individual Contributions
+
+| Team member | Contributions evidenced in Git |
+|---|---|
+| Carla Pan | Built the FastAPI and dashboard workflows, PostgreSQL-backed email accounts and sessions, and live course updates. Added admin membership management, staff resource editing and deletion, encrypted bearer-token support, student email preferences, and the liveness endpoint. Representative commits include `4759f57`, `bd5b67d`, `ad74fb9`, and `1fe634c`. |
+| Byan Zhu | Built the core PostgreSQL schema and Alembic setup. Independently evaluated worker coordination, detection, release timing, persistence, and scaling, and contributed test scripts and evidence. See `2b210d9`, `b2849a0`, and `d51efa1`. |
+| Yuan Liu | Built the monitoring worker and state machine, transactional outbox and dispatcher, fake site, Compose and Swarm infrastructure, Nginx and cloud monitoring, and DigitalOcean Function integration. Added deployment tooling, failover rehearsals, and application metrics. See `805be6a`, `f6e61f7`, `d19c99c`, `59a0368`, and `db06026`. |
+
+## Lessons Learned and Concluding Remarks
+
+Using PostgreSQL for scheduling, state, and the outbox kept the durability boundary clear. Leases made worker restarts recoverable, but the evidence also showed why scaling and recovery claims need precise measurements. The local benchmark improved with four workers, and the cloud worker-node rehearsal showed service recovery while the manager remained available.
+
+Separating liveness from readiness made database interruptions visible without unnecessary API restarts. Testing against real PostgreSQL exposed a failure that mocked sessions missed. The project delivers a complete flow from registering a course resource to seeing a live status and receiving an incident alert, with clear limits around manager availability and email delivery.
+
+## Video Demo
+
+The 2–5 minute video URL is pending. The recording should show the deployed dashboard, the staff and student workflows, one incident and its email, and evidence from the Swarm services or PostgreSQL. Use the team's own narration and make the video accessible to the course staff.
