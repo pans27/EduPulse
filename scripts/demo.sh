@@ -233,7 +233,13 @@ SQL
       sleep 2
     done
     echo "database back after $((SECONDS - started)) s"
-    echo; echo "== after: Postgres container $(container)"; snapshot "$cutoff" | tee "${TMPDIR:-/tmp}/edupulse-after.txt"
+    after_id=$(container)
+    snapshot "$cutoff" > "${TMPDIR:-/tmp}/edupulse-after.txt"
+    # One table, old container on the left and new on the right, so the two fit on screen together.
+    echo
+    printf '%-32s %-14s %s\n' "== before vs after" before after "postgres container" "${before_id:0:12}" "${after_id:0:12}"
+    paste -d '|' "${TMPDIR:-/tmp}/edupulse-before.txt" "${TMPDIR:-/tmp}/edupulse-after.txt" \
+      | awk -F ' *\\| *' '{ printf "%-32s %-14s %s\n", $1, $2, $4 }'
     if diff -q "${TMPDIR:-/tmp}/edupulse-before.txt" "${TMPDIR:-/tmp}/edupulse-after.txt" >/dev/null; then
       echo; echo "every row from before the restart is still there"
     else
