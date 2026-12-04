@@ -230,7 +230,7 @@ We used AI assistance to scaffold and revise the API and Compose integration, re
 - **An overstated guarantee.** An AI-drafted explanation claimed that resent emails would be deduplicated by Message-ID at the recipient. The cloud test on Nov 27 showed Gmail displaying both copies. We corrected the slides, code comments and this report to say "never lost, possibly duplicated".
 - **Bearer tokens.** We checked token handling with mocked redirects and with a real Compose flow that verified ciphertext in PostgreSQL and the worker's state after token replacement or removal.
 
-Representative interactions are recorded in [ai-session.md](ai-session.md).
+See the [AI interaction record](ai-session.md) for the prompts, responses, and verification from three representative sessions.
 
 ## Individual Contributions
 
