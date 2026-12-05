@@ -295,7 +295,7 @@ DigitalOcean's metrics agent runs on all three Droplets (Monitoring enabled at c
 | Uptime: latency | same check | Above 1 s for 5 min |
 | Uptime: certificate | same check | Expires within 14 days, i.e. renewal has stopped working |
 
-Create the policies with `doctl monitoring alert create --tags edupulse ...` and the check with `doctl monitoring uptime create` / `uptime alert create`; `doctl monitoring alert list` shows what's configured. Application metrics (checks per minute, failure rate, open incidents, queue lag) come from the API's `/api/metrics` and are separate.
+[`scripts/monitoring.sh`](../../scripts/monitoring.sh) creates all of the above with `doctl`. Run `ALERT_EMAIL=you@example.com scripts/monitoring.sh`; it skips anything that already exists, so it is safe to re-run. `--dry-run` shows what it would create, and `--list` shows what is configured. Application metrics (checks per minute, failure rate, open incidents, queue lag) come from the API's `/api/metrics` and are separate.
 
 ## Teardown
 
