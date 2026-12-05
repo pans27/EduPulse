@@ -250,5 +250,6 @@ EduPulse delivers the full path from registering a course resource to seeing a l
 
 ## Video Demo
 
-<!-- TODO before Dec 5: replace with the video URL, accessible to course staff. -->
-The 2–5 minute video shows the deployed dashboard, the staff and student workflows, one incident with its emails, and the Swarm and PostgreSQL evidence: **[link to be added]**.
+**Video: [https://youtu.be/DVkULiQwIHQ](https://youtu.be/DVkULiQwIHQ)** (4 min 40 s, unlisted on YouTube)
+
+The video runs on the deployed system. It shows the staff and student workflows, a live outage moving from SUSPECT to DOWN with its alert and recovery emails, Swarm replacing a killed API container, the PostgreSQL container replaced with its data intact, the worker logs and DigitalOcean monitoring, and the advanced features.
