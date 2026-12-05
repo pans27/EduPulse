@@ -33,8 +33,8 @@ infrastructure (containers, Swarm, logs) in the terminal.
 |---|---|---|
 | Slides | `EduPulse-Team26.pptx` | all |
 | Browser A (normal) | https://138-197-173-188.sslip.io signed in as **staff** (`vianne.liu@mail.utoronto.ca`), course **ECE1779** | 4, 5, 6 |
-| Browser B (private window) | Same site, signed in as **student** (`yuanliu0922@gmail.com`), course **ECE1779** | 4 |
-| Browser tab | A course member's real inbox, signed in: the student's Gmail (`yuanliu0922@gmail.com`). Alerts arrive through the DigitalOcean Function and SendGrid | 4 |
+| Browser B (private window) | Same site, signed in as the **student** test account, course **ECE1779** | 4 |
+| Browser tab | A course member's real inbox, signed in: the student test account's Gmail. Alerts arrive through the DigitalOcean Function and SendGrid | 4 |
 | Browser tab | DigitalOcean console → Monitoring (Uptime check, Alerts), already signed in | 7, optional |
 | Terminal, **shown** | Repository root, font about **20 pt**, `clear` before each command; history preloaded so it is ↑ and Enter | 5, 6, 7 |
 | Terminal, **not shown** | Second tab for `break` and `fix` | 3, 4 |
