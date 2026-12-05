@@ -12,12 +12,11 @@
 
 ## Motivation
 
-Course materials often live across several sites. A broken assignment link or a recording that misses its release can affect an entire class before staff hear about it. When students each send an email about the same problem, staff have to sort through duplicated messages, and students have no shared place to check the status. Piazza posts from this term asking where a handout or recording went were the starting point for this project.
-【Course materials are often hosted on different websites. When an assignment link is broken or a lecture recording is not available on time, course staff may not notice the problem until students report it. Several students may send emails about the same issue, while others may not know whether it has already been reported.During this semester, we noticed several Piazza posts asking about missing handouts or lecture recordings. This gave us the idea of developing EduPulse.】
+Course materials are often hosted on different websites. When an assignment link is broken or a lecture recording is not available on time, course staff may not notice the problem until students report it. Several students may send emails about the same issue, while others may not know whether it has already been reported. During this semester, we noticed several Piazza posts asking about missing handouts or lecture recordings. This gave us the idea of developing EduPulse.
 
 ## Objectives
 
-EduPulse gives a course a centralized place to register resources, see their status, and report issues.【EduPulse provides a shared platform where course staff can register resources and students can check their availability and report issues.】 We aimed to:
+EduPulse provides a shared platform where course staff can register resources and students can check their availability and report issues. We aimed to:
 
 - confirm persistent outages without alerting on every transient failure;
 - support scheduled releases and approved bearer-token checks;
@@ -103,8 +102,6 @@ We implemented three advanced features, each with a stated trade-off and a test 
 | Feature | How it works | Trade-off and evidence |
 |---|---|---|
 | **Real-time updates** | The worker sends `NOTIFY` with only the resource ID. Every API replica listens, reads the committed state, and pushes an authorized course snapshot to its WebSocket clients. A reconnecting browser receives the current snapshot, so missed messages are not lost. | Using PostgreSQL instead of Redis avoids another service and stays under the 8,000-byte NOTIFY payload limit, at the cost of a throughput ceiling at large scale. In the live demo, two browsers connected to different API replicas both changed state without a reload. |
-【When a resource changes state, the worker sends a `NOTIFY` message containing its ID. All API replicas listen for these messages and read the updated data from PostgreSQL. They then send the course data through WebSockets to the clients that have permission to view it. If a browser loses its connection, it receives the latest course data when it reconnects.
-We were already using PostgreSQL, so we decided not to introduce Redis just for live updates. Sending only the resource ID also keeps the message below the 8,000-byte NOTIFY payload limit. However, PostgreSQL may limit the throughput if the system grows much larger. During the live demo, we had two browsers connected to different API replicas. Both dashboards updated without needing to refresh the page.】
 | **Serverless email through an external service** | Alerts are written to a transactional outbox in the same transaction as the state change. The dispatcher claims rows with a lease and calls a bearer-authenticated DigitalOcean Function, which sends through SendGrid. The SendGrid key lives only in the Function, outside the Swarm. | An alert exists if and only if its state change committed, so none is lost between commit and send. Delivery is **at least once**: the crash test below shows that a crash after SendGrid accepts an email resends it with the same Message-ID. |
 | **Security enhancements** | Argon2 password hashes, eight-hour sessions stored as token hashes, and logout that revokes the session on every replica. Course roles limit resource changes to staff. Resource bearer tokens are encrypted with Fernet before they are stored, are write-only through the API, and are dropped on cross-origin redirects. The key and database credentials are Docker secrets, and Nginx serves HTTPS with Let's Encrypt certificates. | A student gets HTTP 403 on staff actions. The certificate, the HTTP-to-HTTPS redirect, refused TLS 1.1, and certificate renewal were checked on the deployment (see the [HTTPS checks](infra/swarm/README.md#https-checks-2026-11-22)). |
 
@@ -245,14 +242,6 @@ See the [AI interaction record](ai-session.md) for the prompts, responses, and v
 
 ## Lessons Learned and Concluding Remarks
 
-Using PostgreSQL for scheduling, state, the outbox and live-update fan-out kept the durability boundary in one place. One transaction decides what happened, and everything else (WebSocket pushes, emails, metrics) reads what that transaction committed. Leases made worker and dispatcher crashes recoverable without coordination between replicas, at the cost of a recovery delay equal to the lease.
-
-Testing changed several of our claims. Real PostgreSQL exposed a failure that mocked sessions missed. A real inbox showed that "deduplicated" was only true for our mail sink. Repeated scaling runs replaced a single-run figure with a mean and a standard deviation. Separating liveness from readiness made database outages visible to DigitalOcean without restarting healthy API replicas.
-
-EduPulse delivers the full path from registering a course resource to seeing a live status and receiving an alert, on a three-node Swarm with self-managed persistent storage. Its main limits are stated above: the manager is a single point of failure, HTTP checks cannot see content, and email is at least once.
-
-【## Lessons Learned and Concluding Remarks
-
 One important decision we made was to use PostgreSQL for several parts of the system, including scheduling, resource states, the email outbox and live updates. This made it easier to keep the data consistent across different services. We could save the related changes in one transaction and use the committed data for dashboard updates, emails and metrics. Workers and dispatchers could also recover unfinished tasks without communicating directly with other replicas. The downside of using leases is that recovery has to wait until the existing lease expires.
 
 Some of the problems we encountered only became clear when we tested the system outside our mocked environment. For example, the notification issue did not appear in our mocked tests but caused errors when we used a real PostgreSQL database. We also found that the duplicate email handling in our local mail sink did not reflect what actually happened in Gmail.
@@ -261,7 +250,7 @@ For the worker scaling test, we initially had results from a single run. We late
 
 The final version of EduPulse runs on a three-node Docker Swarm cluster with a self-managed PostgreSQL database and persistent storage. Course staff can register resources, and students can follow their status and receive incident notifications. We tested the system both locally and on DigitalOcean.
 
-There are still limitations. In particular, the manager node is a single point of failure. The worker cannot tell whether the content of a resource is correct based on its HTTP response alone. Email notifications may also be delivered more than once if the dispatcher crashes at certain points during processing.】
+There are still limitations. In particular, the manager node is a single point of failure. The worker cannot tell whether the content of a resource is correct based on its HTTP response alone. Email notifications may also be delivered more than once if the dispatcher crashes at certain points during processing.
 
 ## Video Demo
 
