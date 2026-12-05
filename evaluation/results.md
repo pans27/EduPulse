@@ -96,7 +96,8 @@ Two distinct, otherwise equivalent experiment courses were used. Each contained 
 
 ## General limitations / follow-up
 
-The tests use a fake site and local Docker Compose, not a controlled production load test. If schedule permits, repeat scalability runs several times and report variance. A direct queue-lag measurement would require recording claim/start times rather than inferring them from result timestamps. Avoid interpreting absence of duplicate check rows in one workload as a formal concurrency guarantee.
+The tests use a fake site and local Docker Compose, not a controlled production load test. The expanded scalability evaluation now includes three repeated runs per worker configuration and reports mean values and standard deviations. A direct queue-lag measurement would require recording claim/start times rather than inferring them from result timestamps. Avoid interpreting the absence of duplicate check rows in one workload as a formal concurrency guarantee.
+
 ## HTTP Failure Detection: Login Wall Experiment
 
 ### Objective
@@ -149,4 +150,57 @@ This prevents login pages from being incorrectly reported as healthy course reso
 
 The login wall detection mechanism worked as expected in the controlled experiment. The Worker correctly distinguished an authentication-related access failure from a successful resource response and persisted the result in PostgreSQL.
 
+## Expanded Scalability Evaluation: 2,000 Resources
 
+### Experimental Setup
+
+To further evaluate the scalability of EduPulse, we conducted an expanded experiment using 2,000 monitored resources.
+
+We compared two configurations:
+- 2 worker replicas
+- 4 worker replicas
+
+Both configurations used the same workload:
+- 2,000 resources per run
+- 500 ms simulated HTTP response delay
+- 3 independent runs per configuration
+
+Each run used a unique experiment ID to isolate its results. Previously scheduled resources were temporarily deferred during testing and their original scheduling timestamps were restored after all experiments.
+
+### Experimental Results
+
+| Run | Workers | Completion Time (s) | Throughput (checks/s) |
+|---|---:|---:|---:|
+| A1 | 2 | 68.718 | 29.104 |
+| A2 | 2 | 69.532 | 28.764 |
+| A3 | 2 | 68.893 | 29.031 |
+| B1 | 4 | 35.736 | 55.967 |
+| B2 | 4 | 35.868 | 55.760 |
+| B3 | 4 | 36.320 | 55.066 |
+
+### Summary Statistics
+
+| Metric | 2 Workers | 4 Workers |
+|---|---:|---:|
+| Mean completion time (s) | 69.048 | 35.975 |
+| Completion time SD (s) | 0.428 | 0.306 |
+| Mean throughput (checks/s) | 28.966 | 55.598 |
+| Throughput SD (checks/s) | 0.179 | 0.472 |
+| Mean HTTP latency (ms) | 562.42 | 563.86 |
+| Mean due-to-result delay (ms) | 35,919.09 | 19,332.50 |
+
+### Analysis
+
+The 4-worker configuration achieved an average throughput of 55.598 checks per second, compared with 28.966 checks per second with 2 workers. This represents a 91.94% increase in throughput when doubling the number of worker replicas.
+
+Average completion time decreased from 69.048 seconds to 35.975 seconds, a reduction of approximately 47.90%.
+
+The average HTTP latency remained nearly unchanged between the two configurations (562.42 ms versus 563.86 ms). This suggests that the throughput improvement primarily came from increased parallel processing capacity rather than faster individual HTTP responses.
+
+The relatively small standard deviations across the three runs indicate consistent performance under the tested workload.
+
+### Conclusion
+
+Under a workload of 2,000 resources with a simulated 500 ms HTTP delay, increasing the number of worker replicas from 2 to 4 nearly doubled the system throughput.
+
+These results demonstrate that EduPulse can benefit substantially from additional worker concurrency under the tested conditions. However, the results should not be generalized to all production workloads without further testing.
